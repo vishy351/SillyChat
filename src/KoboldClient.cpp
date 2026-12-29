@@ -8,6 +8,7 @@
 #include <QJsonParseError>
 #include <QNetworkRequest>
 #include <QUrl>
+#include <QUuid>
 
 namespace
 {
@@ -135,6 +136,14 @@ KoboldClient::KoboldClient(QObject *parent)
     : QObject(parent),
       m_serverUrl("http://127.0.0.1:5001")
 {
+    recoveryTimer.setInterval(1000);
+
+    connect(
+        &recoveryTimer,
+        &QTimer::timeout,
+        this,
+        &KoboldClient::checkRecoveryStatus
+    );
 }
 
 void KoboldClient::setServerUrl(
@@ -152,6 +161,280 @@ void KoboldClient::setServerUrl(
 QString KoboldClient::serverUrl() const
 {
     return m_serverUrl;
+}
+
+QString KoboldClient::generationKey() const
+{
+    return m_generationKey;
+}
+
+void KoboldClient::recoverGeneration(
+    const QString &genkey
+)
+{
+    if (genkey.trimmed().isEmpty())
+    {
+        emit recoveryError(
+            "Generation key is empty."
+        );
+        return;
+    }
+
+    // Stop any previous recovery polling.
+    recoveryTimer.stop();
+
+    if (recoveryReply)
+    {
+        QNetworkReply *reply =
+            recoveryReply;
+
+        recoveryReply = nullptr;
+
+        reply->abort();
+        reply->deleteLater();
+    }
+
+    // Restore the original generation key.
+    m_generationKey = genkey;
+
+    recoveryActive = true;
+
+    // Start immediately rather than waiting one second.
+    checkRecoveryStatus();
+
+    recoveryTimer.start();
+}
+
+void KoboldClient::checkRecoveryStatus()
+{
+    if (!recoveryActive || recoveryReply)
+        return;
+
+    QUrl checkUrl(
+        m_serverUrl +
+        "/api/extra/generate/check"
+    );
+
+    QNetworkRequest checkRequest(
+        checkUrl
+    );
+
+    checkRequest.setHeader(
+        QNetworkRequest::ContentTypeHeader,
+        "application/json"
+    );
+
+    QJsonObject body;
+
+    body["genkey"] =
+        m_generationKey;
+
+    const QByteArray payload =
+        QJsonDocument(body).toJson(
+            QJsonDocument::Compact
+        );
+
+    recoveryReply =
+        networkManager.post(
+            checkRequest,
+            payload
+        );
+
+    QNetworkReply *reply =
+        recoveryReply;
+
+    connect(
+        reply,
+        &QNetworkReply::finished,
+        this,
+        [this, reply]()
+        {
+            if (recoveryReply != reply)
+                return;
+
+            recoveryReply = nullptr;
+
+            if (reply->error() !=
+                QNetworkReply::NoError)
+            {
+                const QString error =
+                    reply->errorString();
+
+                reply->deleteLater();
+
+                recoveryTimer.stop();
+                recoveryActive = false;
+
+                emit recoveryError(error);
+
+                return;
+            }
+
+            const QByteArray data =
+                reply->readAll();
+
+            reply->deleteLater();
+
+            QJsonParseError parseError;
+
+            const QJsonDocument document =
+                QJsonDocument::fromJson(
+                    data,
+                    &parseError
+                );
+
+            if (parseError.error !=
+                    QJsonParseError::NoError ||
+                !document.isObject())
+            {
+                recoveryTimer.stop();
+                recoveryActive = false;
+
+                emit recoveryError(
+                    "Invalid recovery response."
+                );
+
+                return;
+            }
+
+            const QJsonArray results =
+                document.object().value(
+                    "results"
+                ).toArray();
+
+            QString recoveredText = streamedText;
+
+            if (!results.isEmpty())
+            {
+                const QString backendText =
+                    results.first().toObject().value(
+                        "text"
+                    ).toString();
+
+                if (!backendText.isEmpty())
+                {
+                    recoveredText = backendText;
+                }
+            }
+
+            // Emit only newly received text as tokens.
+            if (recoveredText.startsWith(streamedText))
+            {
+                const QString newText =
+                    recoveredText.mid(
+                        streamedText.length()
+                    );
+
+                if (!newText.isEmpty())
+                {
+                    emit generationToken(
+                        newText
+                    );
+                }
+            }
+
+            streamedText =
+                recoveredText;
+
+            // Send the complete accumulated response.
+            emit recoveryUpdated(
+                recoveredText
+            );
+
+            // Check whether KoboldCpp has finished.
+            QUrl statusUrl(
+                m_serverUrl +
+                "/api/extra/perf"
+            );
+
+            QNetworkReply *statusReply =
+                networkManager.get(
+                    QNetworkRequest(statusUrl)
+                );
+
+            recoveryReply = statusReply;
+
+            connect(
+                statusReply,
+                &QNetworkReply::finished,
+                this,
+                [this, statusReply, recoveredText]()
+                {
+                    if (recoveryReply != statusReply)
+                        return;
+
+                    recoveryReply = nullptr;
+
+                    if (statusReply->error() !=
+                        QNetworkReply::NoError)
+                    {
+                        const QString error =
+                            statusReply->errorString();
+
+                        statusReply->deleteLater();
+
+                        recoveryTimer.stop();
+                        recoveryActive = false;
+
+                        emit recoveryError(error);
+
+                        return;
+                    }
+
+                    const QByteArray statusData =
+                        statusReply->readAll();
+
+                    statusReply->deleteLater();
+
+                    QJsonParseError statusError;
+
+                    const QJsonDocument statusDocument =
+                        QJsonDocument::fromJson(
+                            statusData,
+                            &statusError
+                        );
+
+                    if (statusError.error !=
+                            QJsonParseError::NoError ||
+                        !statusDocument.isObject())
+                    {
+                        recoveryTimer.stop();
+                        recoveryActive = false;
+
+                        emit recoveryError(
+                            "Invalid backend status response."
+                        );
+
+                        return;
+                    }
+
+                    const int idle =
+                        statusDocument.object().value(
+                            "idle"
+                        ).toInt(-1);
+
+                    if (idle == 1 && !recoveredText.isEmpty())
+                    {
+                        recoveryTimer.stop();
+                        recoveryActive = false;
+
+                        emit recoveryFinished(
+                            recoveredText
+                        );
+                    }
+                    else if (idle < 0)
+                    {
+                        recoveryTimer.stop();
+                        recoveryActive = false;
+
+                        emit recoveryError(
+                            "Could not determine generation status."
+                        );
+                    }
+                }
+            );
+        }
+    );
 }
 
 void KoboldClient::checkConnection()
@@ -315,9 +598,29 @@ void KoboldClient::generate(
 {
     if (generationActive)
         return;
+        
+    // Stop any previous recovery operation.
+    recoveryTimer.stop();
+    recoveryActive = false;
+
+    if (recoveryReply)
+    {
+        QNetworkReply *reply =
+            recoveryReply;
+
+        recoveryReply = nullptr;
+
+        reply->abort();
+        reply->deleteLater();
+    }
 
     streamedText.clear();
     streamBuffer.clear();
+
+    // Generate a unique key for this generation.
+    m_generationKey = QUuid::createUuid().toString(
+        QUuid::WithoutBraces
+    );
 
     generationActive = true;
 
@@ -373,6 +676,10 @@ void KoboldClient::generate(
         body[it.key()] =
             it.value();
     }
+    
+    // Preserve the unique generation key.
+    body["genkey"] =
+        m_generationKey;
 
     const QByteArray payload =
         QJsonDocument(body).toJson(

@@ -1,3 +1,4 @@
+
 #pragma once
 
 #include <QObject>
@@ -5,6 +6,7 @@
 #include <QNetworkReply>
 #include <QString>
 #include <QJsonArray>
+#include <QTimer>
 
 class GenerationSettings;
 
@@ -27,6 +29,9 @@ public:
 
     void abortGeneration();
     void clearCache();
+
+    void recoverGeneration(const QString &genkey);
+    QString generationKey() const;
 
 signals:
     void connectionChanged(
@@ -57,17 +62,36 @@ signals:
         const QString &error
     );
 
+    void recoveryUpdated(
+        const QString &text
+    );
+
+    void recoveryFinished(
+        const QString &text
+    );
+
+    void recoveryError(
+        const QString &error
+    );
+
 private:
     QNetworkAccessManager networkManager;
 
     QString m_serverUrl;
+    QString m_generationKey;
 
     QNetworkReply *generationReply = nullptr;
+    QNetworkReply *recoveryReply = nullptr;
+
+    QTimer recoveryTimer;
 
     QString streamedText;
     QByteArray streamBuffer;
 
     bool generationActive = false;
+    bool recoveryActive = false;
+
+    void checkRecoveryStatus();
 
     void processStreamData(
         const QByteArray &data
@@ -76,6 +100,7 @@ private:
     void processStreamLine(
         const QByteArray &line
     );
+
     static int findLastSentenceEnd(
         const QString &text
     );

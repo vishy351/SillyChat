@@ -304,6 +304,7 @@ ChatPage::ChatPage(QWidget *parent)
       m_messageInput(nullptr),
       m_sendButton(nullptr),
       m_retryButton(nullptr),
+      m_recoverButton(nullptr),
       m_saveConversationButton(nullptr),
       m_loadConversationButton(nullptr),
       m_editConversationButton(nullptr),
@@ -413,6 +414,11 @@ ChatPage::ChatPage(QWidget *parent)
         new QPushButton(
             "Retry"
         );
+        
+    m_recoverButton =
+        new QPushButton(
+            "Recover"
+        );
 
     conversationButtonLayout->addWidget(
         m_editConversationButton
@@ -420,6 +426,10 @@ ChatPage::ChatPage(QWidget *parent)
 
     conversationButtonLayout->addWidget(
         m_retryButton
+    );
+    
+    conversationButtonLayout->addWidget(
+        m_recoverButton
     );
 
     conversationButtonLayout->addStretch();
@@ -483,6 +493,13 @@ ChatPage::ChatPage(QWidget *parent)
         this,
         &ChatPage::editConversationRequested
     );
+    
+    connect(
+        m_recoverButton,
+        &QPushButton::clicked,
+        this,
+        &ChatPage::recoverRequested
+    );
 
     connect(
         m_messageInput,
@@ -532,6 +549,11 @@ QPushButton *ChatPage::sendButton() const
 QPushButton *ChatPage::retryButton() const
 {
     return m_retryButton;
+}
+
+QPushButton *ChatPage::recoverButton() const
+{
+    return m_recoverButton;
 }
 
 QPushButton *ChatPage::saveConversationButton() const

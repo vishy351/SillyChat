@@ -924,6 +924,15 @@ void MainWindow::setupConnections()
         this,
         &MainWindow::retryLastResponse
     );
+    
+    connect(
+        chatPage,
+        &ChatPage::recoverRequested,
+        this,
+        &MainWindow::recoverLastResponse
+    );
+
+    chatPage->recoverButton()->setEnabled(false);
 
     /*
      * KoboldCpp connection status.
@@ -994,6 +1003,10 @@ chatPage->setChatFontSize(
             chatPage
                 ->retryButton()
                 ->setEnabled(false);
+                
+            chatPage
+                ->recoverButton()
+                ->setEnabled(true);
 
             statusBar()->showMessage(
                 "KoboldCpp: Generating..."
@@ -1061,6 +1074,9 @@ chatPage->setChatFontSize(
 
                 assistantMessage["content"] =
                     response;
+                    
+                assistantMessage["genkey"] =
+                    kobold->generationKey();
 
                 conversation.append(
                     assistantMessage
@@ -1118,6 +1134,132 @@ chatPage->setChatFontSize(
             );
 
             updateRetryButtonState();
+        }
+    );
+
+    // Recovery updates the existing assistant message.
+    connect(
+        kobold,
+        &KoboldClient::recoveryUpdated,
+        this,
+        [this](
+            const QString &text
+        )
+        {
+            if (text.isEmpty())
+                return;
+
+            int lastUserIndex = -1;
+
+            for (int i = conversation.size() - 1;
+                 i >= 0;
+                 --i)
+            {
+                if (!conversation.at(i).isObject())
+                    continue;
+
+                if (conversation.at(i).toObject()
+                        .value("role").toString() == "user")
+                {
+                    lastUserIndex = i;
+                    break;
+                }
+            }
+
+            if (lastUserIndex < 0)
+                return;
+
+            int assistantIndex = -1;
+
+            for (int i = conversation.size() - 1;
+                 i > lastUserIndex;
+                 --i)
+            {
+                if (!conversation.at(i).isObject())
+                    continue;
+
+                if (conversation.at(i).toObject()
+                        .value("role").toString() == "assistant")
+                {
+                    assistantIndex = i;
+                    break;
+                }
+            }
+
+            QJsonObject assistantMessage;
+
+            if (assistantIndex >= 0)
+            {
+                assistantMessage =
+                    conversation.at(assistantIndex).toObject();
+
+                if (assistantMessage.value("content").toString() == text &&
+                    assistantMessage.value("genkey").toString() ==
+                        kobold->generationKey())
+                {
+                    return;
+                }
+            }
+
+            assistantMessage["role"] = "assistant";
+            assistantMessage["content"] = text;
+            assistantMessage["genkey"] =
+                kobold->generationKey();
+
+            if (assistantIndex >= 0)
+            {
+                conversation.replace(
+                    assistantIndex,
+                    assistantMessage
+                );
+            }
+            else
+            {
+                conversation.append(
+                    assistantMessage
+                );
+            }
+
+            // Rebuild the chat from conversation history.
+            // This also removes the temporary socket timeout error.
+            displayConversation();
+        }
+    );
+
+    // Recovery completed.
+    connect(
+        kobold,
+        &KoboldClient::recoveryFinished,
+        this,
+        [this](const QString &response)
+        {
+            Q_UNUSED(response);
+
+            chatPage->sendButton()->setEnabled(true);
+            chatPage->sendButton()->setText("Send");
+
+            chatPage->recoverButton()->setEnabled(true);
+
+            statusBar()->showMessage(
+                "Response recovered successfully."
+            );
+
+            updateRetryButtonState();
+        }
+    );
+
+    // Recovery failed.
+    connect(
+        kobold,
+        &KoboldClient::recoveryError,
+        this,
+        [this](const QString &error)
+        {
+            chatPage->recoverButton()->setEnabled(true);
+
+            statusBar()->showMessage(
+                "Recovery failed: " + error
+            );
         }
     );
 }
@@ -1904,5 +2046,35 @@ void MainWindow::retryLastResponse()
     kobold->generate(
         conversation,
         *generationSettings
+    );
+}
+
+void MainWindow::recoverLastResponse()
+{
+    if (!selectedCharacter)
+        return;
+
+    const QString genkey =
+        kobold->generationKey();
+
+    if (genkey.trimmed().isEmpty())
+    {
+        QMessageBox::information(
+            this,
+            "Recover Response",
+            "There is no generation available to recover."
+        );
+
+        return;
+    }
+
+    chatPage->recoverButton()->setEnabled(false);
+
+    statusBar()->showMessage(
+        "KoboldCpp: Recovering response..."
+    );
+
+    kobold->recoverGeneration(
+        genkey
     );
 }

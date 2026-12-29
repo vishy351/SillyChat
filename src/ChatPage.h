@@ -1,5 +1,5 @@
-#pragma once
 
+#pragma once
 #include <QJsonArray>
 #include <QWidget>
 
@@ -16,7 +16,7 @@ public:
     explicit ChatPage(
         QWidget *parent = nullptr
     );
-    
+
     void setChatFontSize(
         int fontSize
     );
@@ -29,8 +29,9 @@ public:
 
     QPushButton *retryButton() const;
 
-    QPushButton *saveConversationButton() const;
+    QPushButton *recoverButton() const;
 
+    QPushButton *saveConversationButton() const;
     QPushButton *loadConversationButton() const;
 
     QPushButton *editConversationButton() const;
@@ -44,7 +45,7 @@ public:
     void beginAssistantMessage(
         const QString &characterName
     );
-    
+
     void beginUserMessage(const QString &userName);
 
     void displayConversation(
@@ -60,6 +61,8 @@ signals:
 
     void editConversationRequested();
 
+    void recoverRequested();
+
 private:
     QTextEdit *m_chatView;
 
@@ -68,6 +71,8 @@ private:
     QPushButton *m_sendButton;
 
     QPushButton *m_retryButton;
+
+    QPushButton *m_recoverButton;
 
     QPushButton *m_saveConversationButton;
     QPushButton *m_loadConversationButton;

@@ -1,9 +1,9 @@
+
 #pragma once
 
 #include <QJsonArray>
 #include <QMainWindow>
 #include <QList>
-
 #include "Character.h"
 
 class ChatPage;
@@ -28,7 +28,6 @@ private:
     GenerationSettings *generationSettings;
 
     QList<Character> characters;
-
     Character defaultCharacter;
     Character *selectedCharacter;
 
@@ -45,13 +44,13 @@ private:
 
     void sendMessage();
     void retryLastResponse();
+    void recoverLastResponse();
     void updateRetryButtonState();
 
     void saveConversation();
     void loadConversation();
 
     void connectToKobold();
-
     void loadGenerationSettings();
     void saveGenerationSettings();
     void updateGenerationSettingsFromUi();
